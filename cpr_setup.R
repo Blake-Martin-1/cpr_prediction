@@ -122,3 +122,72 @@ codes_slim <- codes_slim %>%
       tz = "America/Denver"
     )
   )
+
+# Match each arrest to the hospital encounter whose admission window contains it.
+# A missing discharge time represents an encounter that is still open. Keeping a
+# row identifier during the join ensures that unmatched arrests remain in the
+# result and that the original order of codes_slim is preserved.
+attach_arrest_encounter_ids <- function(codes, encounters) {
+  required_code_columns <- c("pat_mrn_id", "arrest_date_time")
+  required_encounter_columns <- c(
+    "pat_mrn_id", "pat_enc_csn_id", "hsp_account_id",
+    "hosp_adm_date_time", "hosp_disch_time"
+  )
+
+  missing_code_columns <- setdiff(required_code_columns, names(codes))
+  missing_encounter_columns <- setdiff(required_encounter_columns, names(encounters))
+  if (length(missing_code_columns) > 0 || length(missing_encounter_columns) > 0) {
+    stop(
+      "Missing required columns: ",
+      paste(c(missing_code_columns, missing_encounter_columns), collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  codes_with_row_id <- codes %>%
+    mutate(
+      .arrest_row_id = row_number(),
+      pat_mrn_id = as.numeric(as.character(pat_mrn_id))
+    )
+
+  encounter_windows <- encounters %>%
+    transmute(
+      pat_mrn_id = as.numeric(as.character(pat_mrn_id)),
+      pat_enc_csn_id = as.numeric(as.character(pat_enc_csn_id)),
+      hsp_account_id = as.numeric(as.character(hsp_account_id)),
+      hosp_adm_date_time,
+      hosp_disch_time
+    ) %>%
+    distinct()
+
+  matches <- codes_with_row_id %>%
+    select(.arrest_row_id, pat_mrn_id, arrest_date_time) %>%
+    inner_join(encounter_windows, by = "pat_mrn_id") %>%
+    filter(
+      !is.na(arrest_date_time),
+      !is.na(hosp_adm_date_time),
+      arrest_date_time >= hosp_adm_date_time,
+      is.na(hosp_disch_time) | arrest_date_time < hosp_disch_time
+    )
+
+  ambiguous_rows <- matches %>%
+    count(.arrest_row_id, name = "number_of_matches") %>%
+    filter(number_of_matches > 1)
+  if (nrow(ambiguous_rows) > 0) {
+    stop(
+      "Overlapping hospital admission windows matched more than one encounter for ",
+      nrow(ambiguous_rows), " arrest row(s).",
+      call. = FALSE
+    )
+  }
+
+  matched_ids <- matches %>%
+    select(.arrest_row_id, pat_enc_csn_id, hsp_account_id)
+
+  codes_with_row_id %>%
+    left_join(matched_ids, by = ".arrest_row_id") %>%
+    arrange(.arrest_row_id) %>%
+    select(-.arrest_row_id)
+}
+
+codes_slim <- attach_arrest_encounter_ids(codes_slim, demo_df)
