@@ -208,6 +208,80 @@ labs_df <- labs_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 pressors_df <- pressors_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 vitals_df <- vitals_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 
+# Calculate age in years in demo_df
+demo_df <- demo_df %>%
+  mutate(
+    dob = as.Date(dob),
+
+    admission_date = as.Date(
+      hosp_adm_date_time,
+      tz = "America/Denver"
+    ),
+
+    birthday_in_admission_year =
+      dob %m+% lubridate::years(
+        lubridate::year(admission_date) - lubridate::year(dob)
+      ),
+
+    completed_years =
+      lubridate::year(admission_date) - lubridate::year(dob) -
+      as.integer(admission_date < birthday_in_admission_year),
+
+    last_birthday =
+      dob %m+% lubridate::years(completed_years),
+
+    next_birthday =
+      dob %m+% lubridate::years(completed_years + 1),
+
+    age_years = round(
+      completed_years +
+        as.numeric(admission_date - last_birthday) /
+        as.numeric(next_birthday - last_birthday),
+      digits = 2
+    )
+  ) %>%
+  dplyr::select(
+    -birthday_in_admission_year,
+    -completed_years,
+    -last_birthday,
+    -next_birthday
+  )
+
+demo_df <- demo_df %>%
+  mutate(
+    dob = as.Date(dob),
+    death_date = as.Date(death_date),
+
+    birthday_in_death_year =
+      dob %m+% lubridate::years(
+        lubridate::year(death_date) - lubridate::year(dob)
+      ),
+
+    completed_years_at_death =
+      lubridate::year(death_date) - lubridate::year(dob) -
+      as.integer(death_date < birthday_in_death_year),
+
+    last_birthday =
+      dob %m+% lubridate::years(completed_years_at_death),
+
+    next_birthday =
+      dob %m+% lubridate::years(completed_years_at_death + 1),
+
+    age_at_death_years = round(
+      completed_years_at_death +
+        as.numeric(death_date - last_birthday) /
+        as.numeric(next_birthday - last_birthday),
+      digits = 2
+    )
+  ) %>%
+  dplyr::select(
+    -birthday_in_death_year,
+    -completed_years_at_death,
+    -last_birthday,
+    -next_birthday
+  )
+
+
 # Replace selected timestamps with numeric minutes since hospital admission.
 # difftime operates on the underlying instants, so intervals that cross daylight
 # saving time boundaries are calculated correctly. Missing timestamps remain NA.
@@ -246,22 +320,58 @@ adt_safe <- minutes_since_hospital_admission(
   adt_df,
   c("intime", "outtime", "picu_adm_date_time")
 )
+
 demo_safe <- minutes_since_hospital_admission(
   demo_df,
   c("hosp_dc_date_time", "first_picu")
 )
+
 endo_safe <- minutes_since_hospital_admission(
   endo_df,
   c("placement_dttm", "removal_dttm")
 )
+
 flowsheet_safe <- minutes_since_hospital_admission(flowsheet_df, "recorded_time")
+
 gcs_safe <- minutes_since_hospital_admission(gcs_df, "recorded_time")
+
 labs_safe <- minutes_since_hospital_admission(
   labs_df,
   c("order_time", "specimn_taken_time", "result_time")
 )
+
 pressors_safe <- minutes_since_hospital_admission(pressors_df, "taken_time")
+
 vitals_safe <- minutes_since_hospital_admission(
   vitals_df,
-  c("first_picu", "recorded_time")
+  c("first_picu_time", "recorded_time")
 )
+
+cpr_safe <- minutes_since_hospital_admission(
+  cpr_df,
+  c("arrest_date_time")
+)
+
+# Assign unique identifiers for each pat_enc_csn_id
+all_ids_df <- three_ids %>% mutate(study_id = row_number())
+
+# Remove residual date/time columns, add study_id, and remove other patient identifiers
+adt_safe <- adt_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+cpr_safe <- cpr_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+demo_safe <- demo_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+endo_safe <- endo_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+flowsheet_safe <- flowsheet_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+gcs_safe <- gcs_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+labs_safe <- labs_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+pressors_safe <- pressors_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+vitals_safe <- vitals_safe %>% left_join(all_ids_df %>% dplyr::select(hsp_account_id, study_id), by = "hsp_account_id")
+
+adt_safe <- adt_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time) %>% relocate(study_id)
+cpr_safe <- cpr_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time, -code_hosp_adm_date_time, -dob) %>% relocate(study_id)
+demo_safe <- demo_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time, -dob, -death_date, -admission_date) %>% relocate(study_id)
+endo_safe <- endo_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time) %>% relocate(study_id)
+flowsheet_safe <- flowsheet_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time) %>% relocate(study_id)
+gcs_safe <- gcs_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time) %>% relocate(study_id)
+labs_safe <- labs_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time) %>% relocate(study_id)
+pressors_safe <- pressors_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time, -order_inst) %>% relocate(study_id)
+vitals_safe <- vitals_safe %>% dplyr::select(-pat_enc_csn_id, -hsp_account_id, -pat_mrn_id, -hosp_adm_date_time, -hosp_admsn_time, -arrival_time) %>% relocate(study_id)
