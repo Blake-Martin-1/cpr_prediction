@@ -9,7 +9,7 @@ library(stringr)
 raw_adt <- read_csv("/phi/sbi/prospective_data/adt_export_pros_03312026.csv")
 
 adt_df <- raw_adt %>% mutate(picu_adm_date_time = force_tz(intime, tz = "America/Denver"))
-adt_dt$outtime <- force_tz(adt_df$outtime, tz = "America/Denver")
+adt_df$outtime <- force_tz(adt_df$outtime, tz = "America/Denver")
 
 raw_demo <- read_csv("/phi/sbi/prospective_data/demog_export_pros_03312026.csv")
 
@@ -161,7 +161,7 @@ attach_arrest_encounter_ids <- function(codes, encounters) {
     distinct()
 
   matches <- codes_with_row_id %>%
-    select(.arrest_row_id, pat_mrn_id, arrest_date_time) %>%
+    dplyr::select(.arrest_row_id, pat_mrn_id, arrest_date_time) %>%
     inner_join(encounter_windows, by = "pat_mrn_id") %>%
     filter(
       !is.na(arrest_date_time),
@@ -182,12 +182,27 @@ attach_arrest_encounter_ids <- function(codes, encounters) {
   }
 
   matched_ids <- matches %>%
-    select(.arrest_row_id, pat_enc_csn_id, hsp_account_id)
+    dplyr::select(.arrest_row_id, pat_enc_csn_id, hsp_account_id)
 
   codes_with_row_id %>%
     left_join(matched_ids, by = ".arrest_row_id") %>%
     arrange(.arrest_row_id) %>%
-    select(-.arrest_row_id)
+    dplyr::select(-.arrest_row_id)
 }
 
 codes_slim <- attach_arrest_encounter_ids(codes_slim, demo_df)
+
+# Now add regular hospital admission time to codes_slim via demo_df
+id_and_admit_time <- demo_df %>% dplyr::select(hsp_account_id, hosp_adm_date_time) %>% distinct()
+
+cpr_df <- codes_slim %>% left_join(id_and_admit_time, by = "hsp_account_id")
+
+# Ensure all dataframes have the hospital admission date and time to be able to change date/time columns to seconds from hospital admission timepoint
+adt_df <- adt_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+demo_df <- demo_df %>% dplyr::select(-hosp_admsn_time) %>% rename(hosp_dc_date_time = hosp_disch_time) # remove extraneous column and fix dc time column name
+endo_df <- endo_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+flowsheet_df <- flowsheet_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+gcs_df <- gcs_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+labs_df <- labs_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+pressors_df <- pressors_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+vitals_df <- vitals_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
