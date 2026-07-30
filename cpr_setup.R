@@ -197,7 +197,8 @@ id_and_admit_time <- demo_df %>% dplyr::select(hsp_account_id, hosp_adm_date_tim
 
 cpr_df <- codes_slim %>% left_join(id_and_admit_time, by = "hsp_account_id")
 
-# Ensure all dataframes have the hospital admission date and time to be able to change date/time columns to seconds from hospital admission timepoint
+# Ensure all dataframes have the hospital admission date and time to be able to
+# express date/time columns relative to the hospital admission timepoint.
 adt_df <- adt_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 demo_df <- demo_df %>% dplyr::select(-hosp_admsn_time) %>% rename(hosp_dc_date_time = hosp_disch_time) # remove extraneous column and fix dc time column name
 endo_df <- endo_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
@@ -206,3 +207,61 @@ gcs_df <- gcs_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 labs_df <- labs_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 pressors_df <- pressors_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
 vitals_df <- vitals_df %>% left_join(id_and_admit_time, by = "hsp_account_id")
+
+# Replace selected timestamps with numeric minutes since hospital admission.
+# difftime operates on the underlying instants, so intervals that cross daylight
+# saving time boundaries are calculated correctly. Missing timestamps remain NA.
+minutes_since_hospital_admission <- function(data, timestamp_columns) {
+  required_columns <- c("hosp_adm_date_time", timestamp_columns)
+  missing_columns <- setdiff(required_columns, names(data))
+  if (length(missing_columns) > 0) {
+    stop(
+      "Missing required columns: ",
+      paste(missing_columns, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  non_datetime_columns <- required_columns[
+    !vapply(data[required_columns], inherits, logical(1), what = "POSIXct")
+  ]
+  if (length(non_datetime_columns) > 0) {
+    stop(
+      "Columns must be POSIXct: ",
+      paste(non_datetime_columns, collapse = ", "),
+      call. = FALSE
+    )
+  }
+
+  data %>%
+    mutate(
+      across(
+        all_of(timestamp_columns),
+        ~ as.numeric(difftime(.x, hosp_adm_date_time, units = "mins"))
+      )
+    )
+}
+
+adt_safe <- minutes_since_hospital_admission(
+  adt_df,
+  c("intime", "outtime", "picu_adm_date_time")
+)
+demo_safe <- minutes_since_hospital_admission(
+  demo_df,
+  c("hosp_dc_date_time", "first_picu")
+)
+endo_safe <- minutes_since_hospital_admission(
+  endo_df,
+  c("placement_dttm", "removal_dttm")
+)
+flowsheet_safe <- minutes_since_hospital_admission(flowsheet_df, "recorded_time")
+gcs_safe <- minutes_since_hospital_admission(gcs_df, "recorded_time")
+labs_safe <- minutes_since_hospital_admission(
+  labs_df,
+  c("order_time", "specimn_taken_time", "result_time")
+)
+pressors_safe <- minutes_since_hospital_admission(pressors_df, "taken_time")
+vitals_safe <- minutes_since_hospital_admission(
+  vitals_df,
+  c("first_picu", "recorded_time")
+)
